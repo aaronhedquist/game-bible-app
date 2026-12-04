@@ -7,3 +7,4 @@ app/dist/
 .DS_Store
 *.tsbuildinfo
 app/dist-demo/
+worker/.setup-state.json

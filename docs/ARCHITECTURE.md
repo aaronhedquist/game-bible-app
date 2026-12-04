@@ -134,6 +134,8 @@ One file, no framework.
   verified against the team's public keys, so skipping Access by calling the Worker directly doesn't work.
 - **Sign-in** (`/auth/login`, `/auth/callback`): GitHub App user-to-server OAuth. The callback checks that
   the user can access the content repo, then stores the token in an AES-GCM encrypted, HttpOnly cookie.
+  New GitHub Apps issue 8-hour user tokens with a refresh token; the proxy renews them shortly before
+  they expire and sets the new cookie on the response.
 - **Proxy** (`/gh/*`): forwards to `api.github.com`, adding the user's token. It only allows paths
   under the configured repo, `/user`, and read-only GraphQL.
 - **Readers without GitHub:** if the App's private key is set, signed-out visitors who passed Access

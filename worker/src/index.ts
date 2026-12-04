@@ -97,14 +97,14 @@ async function callback(req: Request, url: URL, env: Env): Promise<Response> {
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify({ client_id: env.GITHUB_CLIENT_ID.trim(), client_secret: env.GITHUB_CLIENT_SECRET.trim(), code }),
   });
-  const tok = (await tokRes.json()) as { access_token?: string; error_description?: string };
+  const tok = (await tokRes.json()) as TokenReply;
   if (!tok.access_token) return new Response(`GitHub sign-in failed: ${tok.error_description ?? 'no token'}`, { status: 400 });
 
   // Only people who can read the repo get a session.
   const repo = await gh(`/repos/${env.REPO_OWNER}/${env.REPO_NAME}`, tok.access_token);
   if (!repo.ok) return new Response('Your GitHub account does not have access to this design bible.', { status: 403 });
 
-  const session = await encrypt(env, JSON.stringify({ t: tok.access_token, exp: Date.now() + SESSION_DAYS * 864e5 }));
+  const session = await encrypt(env, JSON.stringify(sessionFrom(tok)));
   const headers = new Headers({ Location: decodeURIComponent(ret || '/') });
   headers.append('Set-Cookie', cookie(SESSION_COOKIE, session, SESSION_DAYS * 86400, url));
   headers.append('Set-Cookie', cookie(STATE_COOKIE, '', 0, url));
@@ -115,20 +115,54 @@ function logout(url: URL): Response {
   return new Response(null, { status: 204, headers: { 'Set-Cookie': cookie(SESSION_COOKIE, '', 0, url) } });
 }
 
+interface TokenReply { access_token?: string; refresh_token?: string; expires_in?: number; error_description?: string }
+/** The session cookie's contents: the GitHub token, and when it expires a refresh token for a new one. */
+interface Session { t: string; r?: string; te?: number; exp: number }
+
+function sessionFrom(tok: TokenReply): Session {
+  return {
+    t: tok.access_token!,
+    ...(tok.refresh_token ? { r: tok.refresh_token, te: Date.now() + (tok.expires_in ?? 28800) * 1000 } : {}),
+    exp: Date.now() + SESSION_DAYS * 864e5,
+  };
+}
+
 async function token(req: Request, env: Env): Promise<string | null> {
+  return (await sessionToken(req, env))?.t ?? null;
+}
+
+/**
+ * The signed-in person's GitHub token. GitHub Apps that expire user tokens (the default for new
+ * apps) hand out 8-hour tokens with a refresh token; this renews them shortly before they run out
+ * and returns the new cookie to set.
+ */
+async function sessionToken(req: Request, env: Env): Promise<{ t: string; cookie?: string } | null> {
   const raw = readCookie(req, SESSION_COOKIE);
   if (!raw) return null;
-  try {
-    const s = JSON.parse(await decrypt(env, raw)) as { t: string; exp: number };
-    return s.exp > Date.now() ? s.t : null;
-  } catch { return null; }
+  let s: Session;
+  try { s = JSON.parse(await decrypt(env, raw)) as Session; } catch { return null; }
+  if (s.exp <= Date.now()) return null;
+  if (!s.te || !s.r || s.te - 10 * 60e3 > Date.now()) return { t: s.t };
+  const res = await fetch('https://github.com/login/oauth/access_token', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_id: env.GITHUB_CLIENT_ID.trim(), client_secret: env.GITHUB_CLIENT_SECRET.trim(), grant_type: 'refresh_token', refresh_token: s.r }),
+  }).catch(() => null);
+  const tok = (res && res.ok ? await res.json().catch(() => ({})) : {}) as TokenReply;
+  if (!tok.access_token) {
+    // Another request may have just used the refresh token; carry on with the old token while it lasts.
+    return s.te > Date.now() ? { t: s.t } : null;
+  }
+  const next = { ...sessionFrom(tok), exp: s.exp };
+  return { t: next.t, cookie: await encrypt(env, JSON.stringify(next)) };
 }
 
 // ---------- GitHub proxy ----------
 
 async function proxy(req: Request, url: URL, env: Env): Promise<Response> {
   const path = url.pathname.slice(3); // drop "/gh"
-  let t = await token(req, env);
+  const sess = await sessionToken(req, env);
+  let t = sess?.t ?? null;
   if (!t) {
     // Not signed in with GitHub: read-only access, if enabled. /user stays 401 so the app knows.
     const isRead = req.method === 'GET' || (req.method === 'POST' && path === '/graphql');
@@ -165,6 +199,7 @@ async function proxy(req: Request, url: URL, env: Env): Promise<Response> {
     if (v) headers.set(h, v);
   }
   headers.set('Cache-Control', 'no-store');
+  if (sess?.cookie) headers.append('Set-Cookie', cookie(SESSION_COOKIE, sess.cookie, SESSION_DAYS * 86400, url));
   return new Response(res.body, { status: res.status, headers });
 }
 

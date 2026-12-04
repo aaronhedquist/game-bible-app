@@ -7,6 +7,9 @@ Guidance for anyone changing this codebase, people and AI coding agents alike. R
 
 - `app/`: React + TypeScript front end (Vite). `app/localBackend.ts` is the dev-server backend.
 - `worker/`: Cloudflare Worker (sign-in, GitHub proxy, media, serves the app).
+- `worker/scripts/setup.mjs`: `npm run setup`, which creates the GitHub App, Cloudflare Access, R2 and
+  secrets, then deploys. It has no dependencies beyond Node and wrangler; it can be pointed at stand-in
+  services with the `GB_*` environment variables listed at its top.
 - `demo/`: config for hosting the demo build on Cloudflare.
 - `docs/`: architecture notes and README screenshots.
 

@@ -54,21 +54,53 @@ Browser ──> Cloudflare Access ──> Cloudflare Worker (this app) ──> G
 
 ## Installation
 
-This takes about 30–45 minutes, once. Everything is on free plans. Cloudflare may ask for a payment
-method when you turn on Zero Trust or R2, even on the free tier.
+Everything is on free plans. Cloudflare may ask for a payment method when you turn on Zero Trust or
+R2, even on the free tier.
 
 **You need:**
 
 - A GitHub account.
 - A Cloudflare account, with a domain on it. Adding a domain to Cloudflare is free: in the Cloudflare
   dashboard, choose **Add a domain** (not *Transfer*). Cloudflare shows you two nameservers to set
-  at your registrar, such as Namecheap.
+  at your registrar, such as Namecheap. Wait until Cloudflare shows the domain as active.
 - [Node.js](https://nodejs.org) 18 or newer, and git.
 
 Throughout this guide, `bible.example.com` stands for the address you choose for the site, and
 `you/my-game-bibles` for your content repo. Replace them with your own.
 
-### 1. Get the app
+### Quick setup (about 5 minutes)
+
+1. On GitHub, create a **private** repository for your bibles, for example `my-game-bibles`, and tick
+   **Add a README file**.
+2. Get the app and run the setup script:
+
+   ```sh
+   git clone https://github.com/aaronhedquist/game-bible-app.git
+   cd game-bible-app/worker
+   npm install
+   npm run setup
+   ```
+
+The script asks for the site's address, your content repo and who may get in. Then it does the rest,
+stopping for a click where it needs one:
+
+- **GitHub App:** opens GitHub with every setting filled in. You click **Create GitHub App**, then
+  install it on your content repo. The script waits until it can see the repo.
+- **Cloudflare Access:** asks for a Cloudflare API token, and lists the two permissions to give it.
+  It then creates your Zero Trust team if you don't have one, turns on email-code login, and creates
+  the Access application with your list of people. The token isn't kept afterwards.
+- **The site:** signs you in to Cloudflare in the browser, creates the R2 bucket, fills in
+  `worker/wrangler.toml`, builds, deploys and stores the secrets.
+
+If anything stops it, fix what it says and run `npm run setup` again: finished steps are skipped. When
+it's done, open your address, and commit `worker/wrangler.toml` so later deploys keep the settings.
+To let people edit, invite their GitHub accounts to the content repo (step 4 below).
+
+### Manual setup
+
+The same steps by hand, if you'd rather see each one, or the script can't do one for you.
+
+#### 1. Get the app
 
 ```sh
 git clone https://github.com/aaronhedquist/game-bible-app.git
@@ -80,13 +112,13 @@ cd worker && npm install && cd ..
 If you'd like to keep your own changes to the app in GitHub, push this checkout to a repo of your own.
 To pull updates later, add this repo as `upstream` (see [Updating](#updating-the-app)).
 
-### 2. Create your content repo
+#### 2. Create your content repo
 
 On GitHub, create a **private** repository, for example `my-game-bibles`. Tick **Add a README file** so
 the repo has a `main` branch to commit to. Leave it otherwise empty: the site creates `bibles/<game>/`
 when you make your first bible.
 
-### 3. Create a GitHub App (sign-in and commits)
+#### 3. Create a GitHub App (sign-in and commits)
 
 GitHub → **Settings → Developer settings → GitHub Apps → New GitHub App**.
 
@@ -95,7 +127,6 @@ GitHub → **Settings → Developer settings → GitHub Apps → New GitHub App*
 | GitHub App name | Any unique name, e.g. `My Studio Game Bible` |
 | Homepage URL | `https://bible.example.com` |
 | Callback URL | `https://bible.example.com/auth/callback` |
-| Expire user authorization tokens | **Unchecked** |
 | Request user authorization (OAuth) during installation | Unchecked |
 | Webhook → Active | **Unchecked** |
 | Repository permissions → Contents | **Read and write** |
@@ -116,19 +147,19 @@ account. Everyone else gets a 404 page. Making the app public doesn't expose any
 - They only work for people who already have access to those repos.
 - The site also checks that each person can access your content repo.
 
-### 4. Give your collaborators access
+#### 4. Give your collaborators access
 
 Content repo → **Settings → Collaborators → Add people**, with **Write** access. People who only need to
 read can skip this (see step 8).
 
-### 5. Create the R2 bucket (large media, optional)
+#### 5. Create the R2 bucket (large media, optional)
 
 Files up to 10 MB are committed to git. For larger video and audio, create a bucket in the Cloudflare
 dashboard: **R2 → Create bucket**, named `game-bible-media`. Leave public access off.
 
 To skip this, delete the `[[r2_buckets]]` block in `worker/wrangler.toml`.
 
-### 6. Configure and deploy the Worker
+#### 6. Configure and deploy the Worker
 
 Edit `worker/wrangler.toml`:
 
@@ -158,7 +189,7 @@ custom domain is the only way in.
 When you paste secrets, paste only the value: no quotes, no `NAME=` prefix. If you update a secret,
 `wrangler secret put` takes effect immediately; there's no need to redeploy.
 
-### 7. Lock it down with Cloudflare Access
+#### 7. Lock it down with Cloudflare Access
 
 Cloudflare dashboard → **Zero Trust**. The first time, pick a team name and the **Free** plan.
 
@@ -181,7 +212,7 @@ ACCESS_AUD = "<the AUD tag>"
 and run `npm run deploy` again. From then on, the Worker also checks the Access token itself, so any
 request that doesn't come through Access is refused.
 
-### 8. Optional: let people read without GitHub
+#### 8. Optional: let people read without GitHub
 
 People who get through Cloudflare Access but don't sign in with GitHub can still read everything: the
 map, outline, docs, history and diffs. Editing, saving and commenting still need GitHub sign-in.
@@ -198,7 +229,7 @@ This needs step 7 done, and the GitHub App's private key:
 The Worker uses the key to get short-lived, read-only tokens for your content repo. To turn reading
 without GitHub off again, run `npx wrangler secret delete GITHUB_APP_PRIVATE_KEY`.
 
-### 9. Try it
+#### 9. Try it
 
 Open `https://bible.example.com`. Access asks for your email, then the site asks you to sign in with
 GitHub. Click **New bible**, give it a name, and it creates `bibles/<slug>/` in your content repo with a
